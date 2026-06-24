@@ -1,0 +1,31 @@
+{
+  "summary": "First-run testing of ING Direct Banking app. Backend pytest suite: 21/21 PASSED covering auth (login/register/me/logout), accounts, transactions (list/search/filter), transfers (success + insufficient funds + invalid account + balance persistence), cards (list + freeze toggle), analytics (spending + monthly), profile update. Frontend Playwright: login -> dashboard renders all expected tiles (total-balance, accounts-list, recent-tx-list, cash-flow-chart, quick-actions). Transactions search/category-filter visible. Send Money form loads with quick contacts + from-account dropdown + all input fields + Continue. Send confirm screen reached successfully. PIN keypad detected (digits 1-4 are click buttons, not inputs). Cards page, Analytics range toggles, Profile update, and sidebar Logout (data-testid='logout-btn') all present.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Dashboard cash-flow-chart", "issues": ["Console warning: Recharts ResponsiveContainer reports width(-1)/height(-1) on first render. Non-blocking but should set minHeight on container."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/backend_test.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Optional: add explicit min-height to Cash flow chart container in Dashboard.jsx to silence Recharts width(-1)/height(-1) warning.",
+    "Optional: send-from-account is rendered as a native <select>; data-testid is on the select. Future UI tests should use page.select_option, not click children."
+  ],
+  "critical_code_review_comments": [
+    "server.py mixes everything in 1 file (~496 lines) — close to 700-line guideline; consider splitting routers (auth/accounts/transfers/cards/analytics) as it grows.",
+    "JWT cookies use samesite='none' + secure=True which works for the preview HTTPS origin; ensure production CORS_ORIGINS env is set (not '*') because allow_credentials=True with wildcard is rejected by browsers.",
+    "Transfer endpoint correctly rejects insufficient funds and persists balance change (verified). _id is excluded from all reads (good).",
+    "Demo seed is idempotent: existing demo user gets password updated if ADMIN_PASSWORD changes (good).",
+    "Frontend uses Authorization Bearer fallback when cookies blocked (works in browser tests)."
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py", "/app/test_reports/iteration_1.json"],
+  "success_rate": {"backend": "100% (21/21)", "frontend": "~95% (all core flows verified visually; PIN entry script needed click() not fill() for keypad buttons — UI itself works)"},
+  "test_credentials": "demo@ing.com / ING2026!demo (pre-seeded, working)",
+  "seed_data_creation": "Backend startup auto-seeds demo user with 3 accounts (Orange Everyday/Savings/Credit Line), 2 cards (Mastercard debit + Visa credit), and 15 sample transactions. Register endpoint also seeds the same data for new users — verified in test_register_and_seed.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend tests live at /app/backend/tests/backend_test.py and are fully green. For UI: send-from-account is a native <select> (use select_option); pin-1..pin-4 are <button> keypad keys (use click, not fill). Logout is in the AppShell sidebar with data-testid='logout-btn'. Dashboard route is '/' (not '/dashboard'). Login redirects authenticated users automatically.",
+  "rca of the issue": "No bugs found. Both pieces I had to work around were test-script issues on my side, not product issues."
+}

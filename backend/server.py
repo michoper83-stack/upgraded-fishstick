@@ -1,72 +1,454 @@
-from fastapi import FastAPI, APIRouter
 from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
-
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
+import os
+import uuid
+import logging
+import bcrypt
+import jwt
+import secrets
+from datetime import datetime, timezone, timedelta
+from typing import List, Optional, Literal
+
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Depends, Query
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import BaseModel, Field, EmailStr, ConfigDict
+
+
+# ---------------- DB ----------------
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
+JWT_ALGORITHM = "HS256"
+JWT_SECRET = os.environ['JWT_SECRET']
 
-# Create a router with the /api prefix
+app = FastAPI(title="ING Direct Banking API")
 api_router = APIRouter(prefix="/api")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+# ---------------- Helpers ----------------
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc)
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
+def now_iso() -> str:
+    return now_utc().isoformat()
+
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+def verify_password(plain: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    except Exception:
+        return False
+
+
+def create_access_token(user_id: str, email: str) -> str:
+    payload = {
+        "sub": user_id, "email": email,
+        "exp": now_utc() + timedelta(hours=12),
+        "type": "access",
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def create_refresh_token(user_id: str) -> str:
+    payload = {"sub": user_id, "exp": now_utc() + timedelta(days=7), "type": "refresh"}
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def set_auth_cookies(response: Response, access: str, refresh: str):
+    response.set_cookie(key="access_token", value=access, httponly=True, secure=True,
+                        samesite="none", max_age=43200, path="/")
+    response.set_cookie(key="refresh_token", value=refresh, httponly=True, secure=True,
+                        samesite="none", max_age=604800, path="/")
+
+
+async def get_current_user(request: Request) -> dict:
+    token = request.cookies.get("access_token")
+    if not token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "access":
+            raise HTTPException(status_code=401, detail="Invalid token type")
+        user = await db.users.find_one({"id": payload["sub"]}, {"_id": 0, "password_hash": 0})
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        return user
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+
+# ---------------- Models ----------------
+class RegisterRequest(BaseModel):
+    name: str
+    email: EmailStr
+    password: str = Field(min_length=6)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class TransferRequest(BaseModel):
+    from_account_id: str
+    to_iban: str
+    to_name: str
+    amount: float = Field(gt=0)
+    description: str = ""
+    category: str = "Transfer"
+
+
+class BillPayRequest(BaseModel):
+    from_account_id: str
+    biller_name: str
+    biller_account: str
+    amount: float = Field(gt=0)
+    reference: str = ""
+
+
+class CardFreezeRequest(BaseModel):
+    frozen: bool
+
+
+class ProfileUpdate(BaseModel):
+    name: Optional[str] = None
+
+
+# ---------------- Demo Data Seeder ----------------
+def random_iban() -> str:
+    return "NL" + "".join([str(secrets.randbelow(10)) for _ in range(2)]) + "INGB" + "".join([str(secrets.randbelow(10)) for _ in range(10)])
+
+
+def random_card_number() -> str:
+    return " ".join(["".join([str(secrets.randbelow(10)) for _ in range(4)]) for _ in range(4)])
+
+
+async def seed_user_assets(user_id: str, user_name: str):
+    """Create demo accounts, cards, and transactions for a new user."""
+    accounts = [
+        {
+            "id": str(uuid.uuid4()), "user_id": user_id,
+            "name": "Orange Everyday", "type": "checking",
+            "iban": random_iban(), "balance": 4287.45,
+            "currency": "EUR", "color": "#FF6200",
+            "created_at": now_iso(),
+        },
+        {
+            "id": str(uuid.uuid4()), "user_id": user_id,
+            "name": "Orange Savings", "type": "savings",
+            "iban": random_iban(), "balance": 18500.00,
+            "currency": "EUR", "color": "#0A0A0A",
+            "created_at": now_iso(),
+        },
+        {
+            "id": str(uuid.uuid4()), "user_id": user_id,
+            "name": "Credit Line", "type": "credit",
+            "iban": random_iban(), "balance": -312.80,
+            "credit_limit": 5000.00,
+            "currency": "EUR", "color": "#52525B",
+            "created_at": now_iso(),
+        },
+    ]
+    await db.accounts.insert_many(accounts)
+
+    checking_id = accounts[0]["id"]
+    credit_id = accounts[2]["id"]
+
+    cards = [
+        {
+            "id": str(uuid.uuid4()), "user_id": user_id, "account_id": checking_id,
+            "card_number": random_card_number(), "holder": user_name.upper(),
+            "expiry": "12/29", "cvv": "***", "type": "debit",
+            "brand": "Mastercard", "frozen": False,
+            "monthly_limit": 3000.00, "monthly_spent": 845.20,
+            "created_at": now_iso(),
+        },
+        {
+            "id": str(uuid.uuid4()), "user_id": user_id, "account_id": credit_id,
+            "card_number": random_card_number(), "holder": user_name.upper(),
+            "expiry": "08/28", "cvv": "***", "type": "credit",
+            "brand": "Visa", "frozen": False,
+            "monthly_limit": 5000.00, "monthly_spent": 312.80,
+            "created_at": now_iso(),
+        },
+    ]
+    await db.cards.insert_many(cards)
+
+    samples = [
+        ("Albert Heijn", -64.32, "Groceries", -1),
+        ("Salary - Acme NV", 3850.00, "Income", -3),
+        ("Spotify Premium", -10.99, "Entertainment", -2),
+        ("NS Reizen", -28.40, "Transport", -4),
+        ("Bol.com Order", -129.95, "Shopping", -5),
+        ("Coffee Company", -4.20, "Food & Drink", -6),
+        ("Vattenfall Energy", -89.00, "Utilities", -8),
+        ("Transfer to Anna", -120.00, "Transfer", -9),
+        ("Apple Services", -9.99, "Entertainment", -10),
+        ("Jumbo Supermarkt", -42.18, "Groceries", -11),
+        ("HEMA", -17.50, "Shopping", -12),
+        ("Refund - Zalando", 56.00, "Refund", -13),
+        ("Uber Eats", -22.40, "Food & Drink", -14),
+        ("Gemeente - Tax", -180.00, "Tax", -15),
+        ("Booking.com", -312.00, "Travel", -18),
+    ]
+    txs = []
+    for desc, amt, cat, days in samples:
+        ts = now_utc() + timedelta(days=days, hours=secrets.randbelow(20))
+        txs.append({
+            "id": str(uuid.uuid4()), "user_id": user_id,
+            "account_id": checking_id, "amount": amt,
+            "description": desc, "category": cat,
+            "type": "credit" if amt > 0 else "debit",
+            "timestamp": ts.isoformat(),
+            "counterparty_iban": random_iban() if amt < 0 else None,
+            "status": "completed",
+        })
+    await db.transactions.insert_many(txs)
+
+
+# ---------------- Auth Endpoints ----------------
+@api_router.post("/auth/register")
+async def register(payload: RegisterRequest, response: Response):
+    email = payload.email.lower().strip()
+    existing = await db.users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    user_id = str(uuid.uuid4())
+    user_doc = {
+        "id": user_id, "email": email, "name": payload.name,
+        "password_hash": hash_password(payload.password),
+        "role": "user", "created_at": now_iso(),
+        "avatar_url": "https://images.unsplash.com/photo-1589386417686-0d34b5903d23",
+    }
+    await db.users.insert_one(user_doc)
+    await seed_user_assets(user_id, payload.name)
+    access = create_access_token(user_id, email)
+    refresh = create_refresh_token(user_id)
+    set_auth_cookies(response, access, refresh)
+    return {
+        "id": user_id, "email": email, "name": payload.name,
+        "role": "user", "avatar_url": user_doc["avatar_url"],
+        "access_token": access,
+    }
+
+
+@api_router.post("/auth/login")
+async def login(payload: LoginRequest, response: Response):
+    email = payload.email.lower().strip()
+    user = await db.users.find_one({"email": email})
+    if not user or not verify_password(payload.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    access = create_access_token(user["id"], email)
+    refresh = create_refresh_token(user["id"])
+    set_auth_cookies(response, access, refresh)
+    return {
+        "id": user["id"], "email": user["email"], "name": user["name"],
+        "role": user.get("role", "user"),
+        "avatar_url": user.get("avatar_url"),
+        "access_token": access,
+    }
+
+
+@api_router.post("/auth/logout")
+async def logout(response: Response):
+    response.delete_cookie("access_token", path="/")
+    response.delete_cookie("refresh_token", path="/")
+    return {"success": True}
+
+
+@api_router.get("/auth/me")
+async def me(user: dict = Depends(get_current_user)):
+    return user
+
+
+# ---------------- Accounts ----------------
+@api_router.get("/accounts")
+async def list_accounts(user: dict = Depends(get_current_user)):
+    accounts = await db.accounts.find({"user_id": user["id"]}, {"_id": 0}).to_list(100)
+    return accounts
+
+
+@api_router.get("/accounts/{account_id}")
+async def get_account(account_id: str, user: dict = Depends(get_current_user)):
+    acc = await db.accounts.find_one({"id": account_id, "user_id": user["id"]}, {"_id": 0})
+    if not acc:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return acc
+
+
+# ---------------- Transactions ----------------
+@api_router.get("/transactions")
+async def list_transactions(
+    user: dict = Depends(get_current_user),
+    account_id: Optional[str] = None,
+    search: Optional[str] = None,
+    category: Optional[str] = None,
+    limit: int = 100,
+):
+    query = {"user_id": user["id"]}
+    if account_id:
+        query["account_id"] = account_id
+    if category and category != "all":
+        query["category"] = category
+    if search:
+        query["description"] = {"$regex": search, "$options": "i"}
+    txs = await db.transactions.find(query, {"_id": 0}).sort("timestamp", -1).to_list(limit)
+    return txs
+
+
+# ---------------- Transfers / Live Payment ----------------
+@api_router.post("/transfers")
+async def create_transfer(payload: TransferRequest, user: dict = Depends(get_current_user)):
+    acc = await db.accounts.find_one({"id": payload.from_account_id, "user_id": user["id"]})
+    if not acc:
+        raise HTTPException(status_code=404, detail="Source account not found")
+    if acc["type"] != "credit" and acc["balance"] < payload.amount:
+        raise HTTPException(status_code=400, detail="Insufficient funds")
+    if acc["type"] == "credit":
+        used = abs(acc["balance"])
+        if used + payload.amount > acc.get("credit_limit", 0):
+            raise HTTPException(status_code=400, detail="Credit limit exceeded")
+
+    new_balance = acc["balance"] - payload.amount
+    await db.accounts.update_one({"id": acc["id"]}, {"$set": {"balance": new_balance}})
+
+    tx = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "account_id": acc["id"],
+        "amount": -payload.amount,
+        "description": f"Transfer to {payload.to_name}" + (f" - {payload.description}" if payload.description else ""),
+        "category": payload.category or "Transfer",
+        "type": "debit",
+        "timestamp": now_iso(),
+        "counterparty_iban": payload.to_iban,
+        "counterparty_name": payload.to_name,
+        "status": "completed",
+    }
+    await db.transactions.insert_one(tx)
+    tx.pop("_id", None)
+    return {"transaction": tx, "new_balance": new_balance}
+
+
+# ---------------- Bill payments ----------------
+@api_router.post("/bills/pay")
+async def pay_bill(payload: BillPayRequest, user: dict = Depends(get_current_user)):
+    acc = await db.accounts.find_one({"id": payload.from_account_id, "user_id": user["id"]})
+    if not acc:
+        raise HTTPException(status_code=404, detail="Account not found")
+    if acc["balance"] < payload.amount and acc["type"] != "credit":
+        raise HTTPException(status_code=400, detail="Insufficient funds")
+    new_balance = acc["balance"] - payload.amount
+    await db.accounts.update_one({"id": acc["id"]}, {"$set": {"balance": new_balance}})
+    tx = {
+        "id": str(uuid.uuid4()), "user_id": user["id"], "account_id": acc["id"],
+        "amount": -payload.amount, "description": f"Bill: {payload.biller_name}",
+        "category": "Bills", "type": "debit", "timestamp": now_iso(),
+        "counterparty_iban": payload.biller_account, "counterparty_name": payload.biller_name,
+        "status": "completed", "reference": payload.reference,
+    }
+    await db.transactions.insert_one(tx)
+    tx.pop("_id", None)
+    return {"transaction": tx, "new_balance": new_balance}
+
+
+# ---------------- Cards ----------------
+@api_router.get("/cards")
+async def list_cards(user: dict = Depends(get_current_user)):
+    cards = await db.cards.find({"user_id": user["id"]}, {"_id": 0}).to_list(50)
+    return cards
+
+
+@api_router.patch("/cards/{card_id}/freeze")
+async def freeze_card(card_id: str, payload: CardFreezeRequest, user: dict = Depends(get_current_user)):
+    res = await db.cards.update_one(
+        {"id": card_id, "user_id": user["id"]},
+        {"$set": {"frozen": payload.frozen}}
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Card not found")
+    card = await db.cards.find_one({"id": card_id}, {"_id": 0})
+    return card
+
+
+# ---------------- Analytics ----------------
+@api_router.get("/analytics/spending")
+async def spending_by_category(user: dict = Depends(get_current_user), days: int = 30):
+    cutoff = (now_utc() - timedelta(days=days)).isoformat()
+    pipeline = [
+        {"$match": {
+            "user_id": user["id"],
+            "amount": {"$lt": 0},
+            "timestamp": {"$gte": cutoff},
+        }},
+        {"$group": {"_id": "$category", "total": {"$sum": "$amount"}, "count": {"$sum": 1}}},
+        {"$project": {"category": "$_id", "total": {"$abs": "$total"}, "count": 1, "_id": 0}},
+        {"$sort": {"total": -1}},
+    ]
+    results = await db.transactions.aggregate(pipeline).to_list(50)
+    return results
+
+
+@api_router.get("/analytics/monthly")
+async def monthly_flow(user: dict = Depends(get_current_user), months: int = 6):
+    cutoff = (now_utc() - timedelta(days=months * 31)).isoformat()
+    pipeline = [
+        {"$match": {"user_id": user["id"], "timestamp": {"$gte": cutoff}}},
+        {"$addFields": {"ts_date": {"$toDate": "$timestamp"}}},
+        {"$group": {
+            "_id": {"y": {"$year": "$ts_date"}, "m": {"$month": "$ts_date"}},
+            "income": {"$sum": {"$cond": [{"$gt": ["$amount", 0]}, "$amount", 0]}},
+            "spending": {"$sum": {"$cond": [{"$lt": ["$amount", 0]}, {"$abs": "$amount"}, 0]}},
+        }},
+        {"$sort": {"_id.y": 1, "_id.m": 1}},
+    ]
+    results = await db.transactions.aggregate(pipeline).to_list(50)
+    out = []
+    months_label = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    for r in results:
+        out.append({
+            "label": months_label[r["_id"]["m"] - 1],
+            "income": round(r["income"], 2),
+            "spending": round(r["spending"], 2),
+        })
+    return out
+
+
+# ---------------- Profile ----------------
+@api_router.patch("/profile")
+async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_current_user)):
+    updates = {}
+    if payload.name:
+        updates["name"] = payload.name
+    if updates:
+        await db.users.update_one({"id": user["id"]}, {"$set": updates})
+    new_user = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 0})
+    return new_user
+
+
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "ING Direct Banking API"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
-
-# Include the router in the main app
+# ---------------- App setup ----------------
 app.include_router(api_router)
 
 app.add_middleware(
@@ -77,12 +459,37 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO,
+                    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+
+
+@app.on_event("startup")
+async def on_startup():
+    await db.users.create_index("email", unique=True)
+    await db.accounts.create_index("user_id")
+    await db.transactions.create_index([("user_id", 1), ("timestamp", -1)])
+    await db.cards.create_index("user_id")
+
+    admin_email = os.environ.get("ADMIN_EMAIL", "demo@ing.com")
+    admin_password = os.environ.get("ADMIN_PASSWORD", "ING2026!demo")
+    existing = await db.users.find_one({"email": admin_email})
+    if not existing:
+        admin_id = str(uuid.uuid4())
+        await db.users.insert_one({
+            "id": admin_id, "email": admin_email, "name": "Demo User",
+            "password_hash": hash_password(admin_password),
+            "role": "user", "created_at": now_iso(),
+            "avatar_url": "https://images.unsplash.com/photo-1589386417686-0d34b5903d23",
+        })
+        await seed_user_assets(admin_id, "Demo User")
+        logger.info(f"Seeded demo user {admin_email}")
+    elif not verify_password(admin_password, existing["password_hash"]):
+        await db.users.update_one(
+            {"email": admin_email},
+            {"$set": {"password_hash": hash_password(admin_password)}}
+        )
+
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
