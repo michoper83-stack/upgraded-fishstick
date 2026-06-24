@@ -99,6 +99,33 @@ export default function Profile() {
       </div>
 
       <div className="bg-white border border-slate-200 rounded-2xl p-6">
+        <h3 className="font-display text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2"><KeyRound className="w-4 h-4" /> Biometric unlock</h3>
+        <p className="text-sm text-slate-500 mb-3">Use Touch&nbsp;ID / Face&nbsp;ID / Windows Hello to log in instead of typing your password.</p>
+        <button
+          data-testid="biometric-register-btn"
+          onClick={async () => {
+            try {
+              if (!window.PublicKeyCredential) return toast.error("Biometrics not supported in this browser/iframe");
+              const challenge = new Uint8Array(32); crypto.getRandomValues(challenge);
+              const userId = new TextEncoder().encode(user.id);
+              const cred = await navigator.credentials.create({ publicKey: {
+                challenge, rp: { name: "ING Direct" },
+                user: { id: userId, name: user.email, displayName: user.name },
+                pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+                authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
+                timeout: 60000, attestation: "none",
+              }});
+              const credId = btoa(String.fromCharCode(...new Uint8Array(cred.rawId)));
+              await api.post("/webauthn/register", { credential_id: credId, public_key: "" });
+              localStorage.setItem("ing_biometric_email", user.email);
+              toast.success("Biometric unlock enabled");
+            } catch (e) { toast.error(e.message || "Biometric registration failed"); }
+          }}
+          className="bg-slate-900 text-white hover:bg-slate-800 rounded-xl px-6 py-3 font-semibold transition-colors"
+        >Enable biometric unlock</button>
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-2xl p-6">
         <h3 className="font-display text-lg font-semibold text-slate-900 mb-4">Security</h3>
         <div className="flex items-center justify-between p-4 rounded-xl bg-slate-50">
           <div className="flex items-center gap-3">

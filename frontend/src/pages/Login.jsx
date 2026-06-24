@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
+import api from "../lib/api";
 import { toast } from "sonner";
 import { Eye, EyeOff, ShieldCheck } from "lucide-react";
 
@@ -124,6 +125,28 @@ export default function Login() {
             <div className="rounded-xl bg-orange-50 border border-orange-100 p-3 text-xs text-orange-900 mt-4">
               <span className="font-bold">Demo:</span> demo@ing.com · ING2026!demo
             </div>
+
+            <button
+              type="button"
+              data-testid="biometric-login-btn"
+              onClick={async () => {
+                try {
+                  if (!window.PublicKeyCredential) return toast.error("Biometrics not supported here");
+                  const savedEmail = localStorage.getItem("ing_biometric_email") || email;
+                  const challenge = new Uint8Array(32); crypto.getRandomValues(challenge);
+                  const assertion = await navigator.credentials.get({ publicKey: {
+                    challenge, timeout: 60000, userVerification: "required",
+                  }});
+                  const credId = btoa(String.fromCharCode(...new Uint8Array(assertion.rawId)));
+                  const { data } = await api.post("/webauthn/assert", { email: savedEmail, credential_id: credId });
+                  if (data.access_token) localStorage.setItem("ing_token", data.access_token);
+                  window.location.href = "/";
+                } catch (e) { toast.error(e.message || "Biometric unlock failed"); }
+              }}
+              className="w-full bg-slate-100 text-slate-900 hover:bg-slate-200 rounded-xl px-6 py-3 font-semibold transition-colors flex items-center justify-center gap-2"
+            >
+              <ShieldCheck className="w-4 h-4" /> Unlock with biometric
+            </button>
           </form>
         </div>
       </div>

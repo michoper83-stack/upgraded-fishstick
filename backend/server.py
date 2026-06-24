@@ -143,6 +143,16 @@ class VerifyPinRequest(BaseModel):
     pin: str
 
 
+class WebAuthnRegister(BaseModel):
+    credential_id: str
+    public_key: str = ""
+
+
+class WebAuthnAssert(BaseModel):
+    email: EmailStr
+    credential_id: str
+
+
 class CardFreezeRequest(BaseModel):
     frozen: bool
 
@@ -534,6 +544,30 @@ async def read_notification(nid: str, user: dict = Depends(get_current_user)):
 async def read_all(user: dict = Depends(get_current_user)):
     await db.notifications.update_many({"user_id": user["id"], "read": False}, {"$set": {"read": True}})
     return {"success": True}
+
+
+# ---------------- WebAuthn (demo: stores credential, no signature verify) ----------------
+@api_router.post("/webauthn/register")
+async def webauthn_register(payload: WebAuthnRegister, user: dict = Depends(get_current_user)):
+    await db.users.update_one(
+        {"id": user["id"]},
+        {"$set": {"webauthn_credential_id": payload.credential_id,
+                  "webauthn_public_key": payload.public_key}}
+    )
+    return {"success": True}
+
+
+@api_router.post("/webauthn/assert")
+async def webauthn_assert(payload: WebAuthnAssert, response: Response):
+    user = await db.users.find_one({"email": payload.email.lower().strip()})
+    if not user or user.get("webauthn_credential_id") != payload.credential_id:
+        raise HTTPException(status_code=401, detail="Biometric not recognized")
+    access = create_access_token(user["id"], user["email"])
+    refresh = create_refresh_token(user["id"])
+    set_auth_cookies(response, access, refresh)
+    return {"id": user["id"], "email": user["email"], "name": user["name"],
+            "role": user.get("role", "user"), "avatar_url": user.get("avatar_url"),
+            "access_token": access}
 
 
 @api_router.get("/payments/pending")
