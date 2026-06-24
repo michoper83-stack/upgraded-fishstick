@@ -32,9 +32,10 @@ export function formatApiError(err) {
 
 export function formatEUR(value) {
   const v = typeof value === "number" ? value : parseFloat(value || 0);
-  return new Intl.NumberFormat("nl-NL", {
+  return new Intl.NumberFormat("en-AU", {
     style: "currency",
-    currency: "EUR",
+    currency: "AUD",
+    currencyDisplay: "narrowSymbol",
     maximumFractionDigits: 2,
   }).format(v);
 }

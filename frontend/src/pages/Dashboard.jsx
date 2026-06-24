@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import api, { formatEUR, maskIban } from "../lib/api";
+import api, { formatApiError, formatEUR, maskIban } from "../lib/api";
 import {
   ArrowUpRight, ArrowDownLeft, Send, Receipt, QrCode, Plus,
-  TrendingUp, ChevronRight, Sparkles,
+  TrendingUp, ChevronRight, Sparkles, Clock, X,
 } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
+import { toast } from "sonner";
 import { BarChart, Bar, XAxis, ResponsiveContainer, Tooltip, CartesianGrid } from "recharts";
 
 const QUICK_ACTIONS = [
@@ -57,14 +58,26 @@ export default function Dashboard() {
   const [accounts, setAccounts] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [monthly, setMonthly] = useState([]);
+  const [pending, setPending] = useState([]);
 
-  useEffect(() => {
-    Promise.all([
-      api.get("/accounts").then((r) => setAccounts(r.data)),
-      api.get("/transactions?limit=8").then((r) => setTransactions(r.data)),
-      api.get("/analytics/monthly?months=6").then((r) => setMonthly(r.data)),
-    ]).catch(() => {});
-  }, []);
+  const loadAll = () => Promise.all([
+    api.get("/accounts").then((r) => setAccounts(r.data)),
+    api.get("/transactions?limit=8").then((r) => setTransactions(r.data)),
+    api.get("/analytics/monthly?months=6").then((r) => setMonthly(r.data)),
+    api.get("/payments/pending").then((r) => setPending(r.data)),
+  ]).catch(() => {});
+
+  useEffect(() => { loadAll(); }, []);
+
+  const cancelPending = async (tx) => {
+    try {
+      await api.post(`/payments/${tx.id}/cancel`);
+      toast.success("Pending payment cancelled");
+      loadAll();
+    } catch (e) {
+      toast.error(formatApiError(e));
+    }
+  };
 
   const total = accounts.reduce((s, a) => s + (a.type !== "credit" ? a.balance : 0), 0);
   const primary = accounts[0];
@@ -78,7 +91,7 @@ export default function Dashboard() {
             {new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}
           </div>
           <h1 className="font-display text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight mt-1">
-            Goedendag, {user?.name?.split(" ")[0] || "there"}.
+            Good day, {user?.name?.split(" ")[0] || "there"}.
           </h1>
         </div>
         <div className="text-right">
@@ -130,7 +143,7 @@ export default function Dashboard() {
                   <Tooltip
                     cursor={{ fill: "rgba(255,98,0,0.05)" }}
                     contentStyle={{ borderRadius: 12, border: "1px solid #e2e8f0", fontSize: 13 }}
-                    formatter={(v) => `€${Number(v).toFixed(2)}`}
+                    formatter={(v) => `A$${Number(v).toFixed(2)}`}
                   />
                   <Bar dataKey="income" fill="#0A0A0A" radius={[8, 8, 0, 0]} maxBarSize={28} />
                   <Bar dataKey="spending" fill="#FF6200" radius={[8, 8, 0, 0]} maxBarSize={28} />
@@ -173,9 +186,43 @@ export default function Dashboard() {
               <div className="text-xs font-bold uppercase tracking-wider text-[#E65800]">Smart insight</div>
             </div>
             <p className="text-sm text-slate-800 leading-relaxed">
-              You've spent <span className="font-bold">22% less on groceries</span> this month. Keep it up — that's €38 saved.
+              You've spent <span className="font-bold">22% less on groceries</span> this month. Keep it up — that's A$38 saved.
             </p>
           </div>
+
+          {/* Pending PayID holds */}
+          {pending.length > 0 && (
+            <div className="bg-white border border-amber-200 rounded-2xl p-5" data-testid="pending-holds">
+              <div className="flex items-center gap-2 mb-3">
+                <Clock className="w-4 h-4 text-amber-600" />
+                <div className="text-xs font-bold uppercase tracking-wider text-amber-700">PayID holds</div>
+              </div>
+              <div className="space-y-2.5">
+                {pending.map((tx) => {
+                  const releaseMs = new Date(tx.release_at) - new Date();
+                  const hrs = Math.max(0, Math.floor(releaseMs / 3600000));
+                  const mins = Math.max(0, Math.floor((releaseMs % 3600000) / 60000));
+                  return (
+                    <div key={tx.id} className="flex items-center justify-between gap-3 py-1.5" data-testid={`pending-${tx.id}`}>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 truncate">{tx.counterparty_name}</div>
+                        <div className="text-[11px] text-amber-700 font-mono">Releases in {hrs}h {mins}m</div>
+                      </div>
+                      <div className="text-sm font-mono font-semibold text-slate-900">{formatEUR(tx.amount)}</div>
+                      <button
+                        onClick={() => cancelPending(tx)}
+                        data-testid={`cancel-pending-${tx.id}`}
+                        className="w-7 h-7 rounded-full bg-slate-100 hover:bg-red-50 hover:text-red-600 text-slate-500 flex items-center justify-center transition"
+                        title="Cancel hold"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

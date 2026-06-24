@@ -47,7 +47,7 @@ export default function Analytics() {
                   {spending.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                 </Pie>
                 <Tooltip
-                  formatter={(v) => `€${Number(v).toFixed(2)}`}
+                  formatter={(v) => `A$${Number(v).toFixed(2)}`}
                   contentStyle={{ borderRadius: 12, border: "1px solid #e2e8f0", fontSize: 13 }}
                 />
               </PieChart>

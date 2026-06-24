@@ -51,7 +51,7 @@ export default function Login() {
             </p>
             <div className="mt-8 flex items-center gap-2 text-xs text-slate-300">
               <ShieldCheck className="w-4 h-4 text-[#FF6200]" />
-              Secured by 256-bit encryption · SEPA · PSD2
+              Secured by 256-bit encryption · PayID · NPP
             </div>
           </div>
         </div>

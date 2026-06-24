@@ -44,7 +44,7 @@ export default function Register() {
               type="text" required value={name} onChange={(e) => setName(e.target.value)}
               data-testid="register-name"
               className="mt-2 w-full bg-white border border-slate-300 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-[#FF6200] focus:border-transparent"
-              placeholder="Anna Janssen"
+              placeholder="Anna Smith"
             />
           </div>
           <div>

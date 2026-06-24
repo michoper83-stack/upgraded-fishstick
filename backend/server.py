@@ -123,6 +123,17 @@ class BillPayRequest(BaseModel):
     reference: str = ""
 
 
+class PayIDLookupRequest(BaseModel):
+    payid: str
+
+
+class PayIDSendRequest(BaseModel):
+    from_account_id: str
+    to_payid: str
+    amount: float = Field(gt=0)
+    description: str = ""
+
+
 class CardFreezeRequest(BaseModel):
     frozen: bool
 
@@ -147,14 +158,14 @@ async def seed_user_assets(user_id: str, user_name: str):
             "id": str(uuid.uuid4()), "user_id": user_id,
             "name": "Orange Everyday", "type": "checking",
             "iban": random_iban(), "balance": 4287.45,
-            "currency": "EUR", "color": "#FF6200",
+            "currency": "AUD", "color": "#FF6200",
             "created_at": now_iso(),
         },
         {
             "id": str(uuid.uuid4()), "user_id": user_id,
             "name": "Orange Savings", "type": "savings",
             "iban": random_iban(), "balance": 18500.00,
-            "currency": "EUR", "color": "#0A0A0A",
+            "currency": "AUD", "color": "#0A0A0A",
             "created_at": now_iso(),
         },
         {
@@ -162,7 +173,7 @@ async def seed_user_assets(user_id: str, user_name: str):
             "name": "Credit Line", "type": "credit",
             "iban": random_iban(), "balance": -312.80,
             "credit_limit": 5000.00,
-            "currency": "EUR", "color": "#52525B",
+            "currency": "AUD", "color": "#52525B",
             "created_at": now_iso(),
         },
     ]
@@ -192,20 +203,20 @@ async def seed_user_assets(user_id: str, user_name: str):
     await db.cards.insert_many(cards)
 
     samples = [
-        ("Albert Heijn", -64.32, "Groceries", -1),
-        ("Salary - Acme NV", 3850.00, "Income", -3),
+        ("Woolworths", -64.32, "Groceries", -1),
+        ("Salary - Acme Pty Ltd", 3850.00, "Income", -3),
         ("Spotify Premium", -10.99, "Entertainment", -2),
-        ("NS Reizen", -28.40, "Transport", -4),
-        ("Bol.com Order", -129.95, "Shopping", -5),
-        ("Coffee Company", -4.20, "Food & Drink", -6),
-        ("Vattenfall Energy", -89.00, "Utilities", -8),
+        ("Sydney Trains", -28.40, "Transport", -4),
+        ("Amazon AU Order", -129.95, "Shopping", -5),
+        ("Coffee Club", -4.20, "Food & Drink", -6),
+        ("AGL Energy", -89.00, "Utilities", -8),
         ("Transfer to Anna", -120.00, "Transfer", -9),
         ("Apple Services", -9.99, "Entertainment", -10),
-        ("Jumbo Supermarkt", -42.18, "Groceries", -11),
-        ("HEMA", -17.50, "Shopping", -12),
-        ("Refund - Zalando", 56.00, "Refund", -13),
+        ("Coles Supermarket", -42.18, "Groceries", -11),
+        ("Kmart", -17.50, "Shopping", -12),
+        ("Refund - The Iconic", 56.00, "Refund", -13),
         ("Uber Eats", -22.40, "Food & Drink", -14),
-        ("Gemeente - Tax", -180.00, "Tax", -15),
+        ("ATO - Tax", -180.00, "Tax", -15),
         ("Booking.com", -312.00, "Travel", -18),
     ]
     txs = []
@@ -293,6 +304,28 @@ async def get_account(account_id: str, user: dict = Depends(get_current_user)):
     return acc
 
 
+# ---------------- Hold release helper ----------------
+async def release_expired_holds(user_id: str):
+    """Auto-complete any pending_hold transactions whose release_at has passed.
+       Deducts the amount from the source account when releasing."""
+    now = now_iso()
+    pending = await db.transactions.find({
+        "user_id": user_id, "status": "pending_hold",
+        "release_at": {"$lte": now}
+    }).to_list(200)
+    for tx in pending:
+        acc = await db.accounts.find_one({"id": tx["account_id"]})
+        if acc:
+            await db.accounts.update_one(
+                {"id": acc["id"]},
+                {"$set": {"balance": acc["balance"] - abs(tx["amount"])}}
+            )
+        await db.transactions.update_one(
+            {"id": tx["id"]},
+            {"$set": {"status": "completed", "released_at": now}}
+        )
+
+
 # ---------------- Transactions ----------------
 @api_router.get("/transactions")
 async def list_transactions(
@@ -302,6 +335,7 @@ async def list_transactions(
     category: Optional[str] = None,
     limit: int = 100,
 ):
+    await release_expired_holds(user["id"])
     query = {"user_id": user["id"]}
     if account_id:
         query["account_id"] = account_id
@@ -367,6 +401,85 @@ async def pay_bill(payload: BillPayRequest, user: dict = Depends(get_current_use
     await db.transactions.insert_one(tx)
     tx.pop("_id", None)
     return {"transaction": tx, "new_balance": new_balance}
+
+
+# ---------------- PayID (24h hold) ----------------
+@api_router.post("/payid/lookup")
+async def payid_lookup(payload: PayIDLookupRequest, user: dict = Depends(get_current_user)):
+    """Look up a recipient by PayID (email). Returns the masked name if found."""
+    pid = payload.payid.lower().strip()
+    recipient = await db.users.find_one({"email": pid}, {"_id": 0, "name": 1, "email": 1, "id": 1})
+    if not recipient or recipient["id"] == user["id"]:
+        # demo: also allow any well-formed email as an external PayID
+        if "@" in pid and "." in pid:
+            return {"found": True, "external": True, "name": pid.split("@")[0].title(), "payid": pid}
+        raise HTTPException(status_code=404, detail="PayID not found")
+    return {"found": True, "external": False, "name": recipient["name"], "payid": pid}
+
+
+@api_router.post("/payid/send")
+async def payid_send(payload: PayIDSendRequest, user: dict = Depends(get_current_user)):
+    """Send via PayID with a mandatory 24h hold. Balance is reserved (shown as pending)
+    but NOT deducted until the hold expires."""
+    acc = await db.accounts.find_one({"id": payload.from_account_id, "user_id": user["id"]})
+    if not acc:
+        raise HTTPException(status_code=404, detail="Source account not found")
+
+    # Compute pending holds total on this account to prevent overdraw via duplicate holds
+    pending_txs = await db.transactions.find({
+        "user_id": user["id"], "account_id": acc["id"], "status": "pending_hold"
+    }).to_list(200)
+    pending_total = sum(abs(t["amount"]) for t in pending_txs)
+    available = acc["balance"] - pending_total
+
+    if acc["type"] != "credit" and available < payload.amount:
+        raise HTTPException(status_code=400, detail=f"Insufficient available funds (€{available:.2f} available after pending holds)")
+
+    pid = payload.to_payid.lower().strip()
+    recipient = await db.users.find_one({"email": pid}, {"_id": 0, "name": 1})
+    recipient_name = recipient["name"] if recipient else pid.split("@")[0].title()
+
+    release_at = (now_utc() + timedelta(hours=24)).isoformat()
+    tx = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "account_id": acc["id"],
+        "amount": -payload.amount,
+        "description": f"PayID to {recipient_name}" + (f" - {payload.description}" if payload.description else ""),
+        "category": "PayID",
+        "type": "debit",
+        "timestamp": now_iso(),
+        "counterparty_payid": pid,
+        "counterparty_name": recipient_name,
+        "status": "pending_hold",
+        "release_at": release_at,
+    }
+    await db.transactions.insert_one(tx)
+    tx.pop("_id", None)
+    return {"transaction": tx, "available_balance": available - payload.amount, "release_at": release_at}
+
+
+@api_router.get("/payments/pending")
+async def list_pending(user: dict = Depends(get_current_user)):
+    txs = await db.transactions.find(
+        {"user_id": user["id"], "status": "pending_hold"},
+        {"_id": 0}
+    ).sort("release_at", 1).to_list(100)
+    return txs
+
+
+@api_router.post("/payments/{tx_id}/cancel")
+async def cancel_pending(tx_id: str, user: dict = Depends(get_current_user)):
+    tx = await db.transactions.find_one({"id": tx_id, "user_id": user["id"]})
+    if not tx:
+        raise HTTPException(status_code=404, detail="Payment not found")
+    if tx.get("status") != "pending_hold":
+        raise HTTPException(status_code=400, detail="Only pending payments can be cancelled")
+    await db.transactions.update_one(
+        {"id": tx_id},
+        {"$set": {"status": "cancelled", "cancelled_at": now_iso()}}
+    )
+    return {"success": True, "id": tx_id}
 
 
 # ---------------- Cards ----------------
