@@ -1,0 +1,112 @@
+{
+  "theme": "light",
+  "archetype": "Organic & Earthy / Swiss High-Contrast Hybrid",
+  "brand_identity": "ING Premium Fintech",
+  "typography": {
+    "font_family": {
+      "headings": "Cabinet Grotesk, Outfit, sans-serif",
+      "body": "Manrope, sans-serif",
+      "mono": "JetBrains Mono, monospace"
+    },
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl tracking-tight font-bold text-slate-900",
+      "h2": "text-2xl sm:text-3xl tracking-tight font-semibold text-slate-900",
+      "h3": "text-xl sm:text-2xl tracking-tight font-medium text-slate-900",
+      "h4": "text-lg sm:text-xl font-medium text-slate-800",
+      "body": "text-base text-slate-600 leading-relaxed",
+      "small": "text-sm text-slate-500",
+      "label": "text-xs font-bold tracking-[0.1em] uppercase text-slate-500"
+    }
+  },
+  "colors": {
+    "primary": {
+      "DEFAULT": "#FF6200",
+      "hover": "#E65800",
+      "light": "#FFF0E5",
+      "foreground": "#FFFFFF"
+    },
+    "background": {
+      "app": "#F8F9FA",
+      "card": "#FFFFFF",
+      "nav": "#FFFFFF"
+    },
+    "text": {
+      "primary": "#0A0A0A",
+      "secondary": "#52525B",
+      "muted": "#A1A1AA",
+      "inverse": "#FFFFFF"
+    },
+    "semantic": {
+      "success": "#10B981",
+      "success_light": "#D1FAE5",
+      "danger": "#EF4444",
+      "danger_light": "#FEE2E2",
+      "warning": "#F59E0B",
+      "warning_light": "#FEF3C7"
+    },
+    "border": {
+      "DEFAULT": "#E5E7EB",
+      "focus": "#FF6200"
+    }
+  },
+  "spacing_and_layout": {
+    "container": "max-w-7xl mx-auto px-4 sm:px-6 lg:px-8",
+    "card_padding": "p-6 sm:p-8",
+    "section_gap": "gap-8 sm:gap-12",
+    "border_radius": "rounded-2xl",
+    "grid_dashboard": "grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-6"
+  },
+  "surface_styles": {
+    "card_default": "bg-white border border-slate-200 shadow-sm rounded-2xl",
+    "card_interactive": "bg-white border border-slate-200 shadow-sm rounded-2xl transition-all duration-200 hover:shadow-md hover:border-orange-200 hover:-translate-y-1",
+    "credit_card_visual": "relative overflow-hidden rounded-2xl bg-slate-900 text-white shadow-xl"
+  },
+  "components": {
+    "button": {
+      "primary": "bg-[#FF6200] text-white hover:bg-[#E65800] rounded-xl px-6 py-3 font-semibold transition-colors",
+      "secondary": "bg-slate-100 text-slate-900 hover:bg-slate-200 border border-slate-200 rounded-xl px-6 py-3 font-semibold transition-colors",
+      "outline": "bg-transparent border border-slate-300 text-slate-700 hover:border-slate-400 hover:bg-slate-50 rounded-xl px-6 py-3 font-semibold transition-colors"
+    },
+    "input": "w-full bg-white border border-slate-300 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#FF6200] focus:border-transparent transition-shadow",
+    "badge": "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium"
+  },
+  "motion_and_interactions": {
+    "hover_state": "transition-all duration-200 ease-in-out",
+    "chart_animation": "framer-motion or recharts default smooth animations",
+    "page_transition": "opacity-0 animate-in fade-in duration-300"
+  },
+  "media": {
+    "image_urls": {
+      "abstract_card_bg": {
+        "url": "https://images.pexels.com/photos/15275235/pexels-photo-15275235.jpeg",
+        "description": "Dynamic orange abstract fluid for the premium credit card background visual"
+      },
+      "user_avatar": {
+        "url": "https://images.unsplash.com/photo-1589386417686-0d34b5903d23",
+        "description": "Smiling professional man in suit for the logged-in user profile avatar"
+      },
+      "contact_avatar_1": {
+        "url": "https://images.pexels.com/photos/9489396/pexels-photo-9489396.jpeg",
+        "description": "Avatar for quick pay contacts"
+      },
+      "financial_abstract": {
+        "url": "https://images.unsplash.com/photo-1762279389083-abf71f22d338",
+        "description": "Abstract financial network for login/signup screen background"
+      }
+    },
+    "icons": {
+      "library": "lucide-react",
+      "instructions": "Use lucide-react for all UI icons. Stroke width 2. Size 20-24px for standard icons."
+    }
+  },
+  "instructions_to_main_agent": [
+    "Ensure all components use Tailwind CSS classes explicitly defined in this JSON.",
+    "The primary accent color is ING Orange (#FF6200). Use it sparingly for CTAs, active states, and focus rings to maintain a premium feel.",
+    "Dashboard should utilize a Bento Grid layout (e.g., Summary cards, Main chart spanning multiple columns, Recent Transactions list).",
+    "For the credit card visual, use the `abstract_card_bg` image with an overlay, or a gradient, and add a glassmorphism effect for the card details.",
+    "Implement real-time form validation and smooth transitions for the 'Send Money' flow.",
+    "Include recharts or shadcn charts for spending analytics.",
+    "All interactive elements MUST have `data-testid` attributes (e.g., `data-testid=\"send-money-btn\"`).",
+    "Do NOT use placeholder text or generic placeholder URLs for images. Rely on the provided media URLs."
+  ]
+}
