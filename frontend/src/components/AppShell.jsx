@@ -36,7 +36,30 @@ export default function AppShell() {
   const [showNotifs, setShowNotifs] = useState(false);
   const dropRef = useRef(null);
 
-  const loadNotifs = () => api.get("/notifications").then((r) => setNotifs(r.data)).catch(() => {});
+  const loadNotifs = () => api.get("/notifications").then((r) => {
+    setNotifs((prev) => {
+      const prevIds = new Set(prev.map((n) => n.id));
+      const newReleases = r.data.filter((n) => !prevIds.has(n.id) && (n.type === "hold_released" || n.type === "incoming_received"));
+      if (prev.length > 0 && newReleases.length > 0) {
+        triggerCoins(newReleases.length);
+      }
+      return r.data;
+    });
+  }).catch(() => {});
+
+  const triggerCoins = (count) => {
+    const root = document.body;
+    for (let i = 0; i < Math.min(count * 4, 12); i++) {
+      const coin = document.createElement("div");
+      coin.className = "coin-fly";
+      coin.style.setProperty("--from-x", `${(Math.random() * 200 - 100).toFixed(0)}vw`);
+      coin.style.setProperty("--from-y", `${(Math.random() * 80 - 40 - 30).toFixed(0)}vh`);
+      coin.style.animationDelay = `${i * 90}ms`;
+      coin.textContent = "$";
+      root.appendChild(coin);
+      setTimeout(() => coin.remove(), 2200 + i * 90);
+    }
+  };
 
   useEffect(() => {
     loadNotifs();
