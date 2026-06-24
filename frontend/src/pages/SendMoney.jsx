@@ -71,7 +71,7 @@ export default function SendMoney() {
     }
   };
 
-  const submit = async () => {
+  const submit = async (pinValue) => {
     setLoading(true);
     try {
       if (tab === "iban") {
@@ -89,6 +89,7 @@ export default function SendMoney() {
           to_payid: toPayid.trim(),
           amount: parseFloat(amount),
           description,
+          pin: pinValue,
         });
         setResult({ ...data, kind: "payid" });
       }
@@ -96,7 +97,7 @@ export default function SendMoney() {
       toast.success(tab === "payid" ? "Payment queued — 24h hold applied" : "Payment sent successfully");
     } catch (e) {
       toast.error(formatApiError(e));
-      setStep(2);
+      setStep(3); setPin("");
     } finally {
       setLoading(false);
     }
@@ -106,7 +107,7 @@ export default function SendMoney() {
     if (pin.length >= 4) return;
     const next = pin + d;
     setPin(next);
-    if (next.length === 4) setTimeout(() => submit(), 200);
+    if (next.length === 4) setTimeout(() => submit(next), 200);
   };
 
   const recipientName = tab === "iban" ? toName : resolvedName;
@@ -286,7 +287,7 @@ export default function SendMoney() {
         <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5 text-center" data-testid="send-pin">
           <div>
             <div className="text-xs font-bold uppercase tracking-[0.1em] text-slate-500">Enter your 4-digit PIN</div>
-            <p className="text-xs text-slate-400 mt-1">Demo: any 4 digits will work</p>
+            <p className="text-xs text-slate-400 mt-1">Default for demo user: <span className="font-mono font-bold">1234</span></p>
           </div>
           <div className="flex justify-center gap-3">
             {[0,1,2,3].map((i) => (

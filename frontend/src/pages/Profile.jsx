@@ -3,13 +3,15 @@ import { useAuth } from "../contexts/AuthContext";
 import api, { formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
-import { Mail, Shield, LogOut } from "lucide-react";
+import { Mail, Shield, LogOut, KeyRound } from "lucide-react";
 
 export default function Profile() {
   const { user, setUser, logout } = useAuth();
   const navigate = useNavigate();
   const [name, setName] = useState(user?.name || "");
   const [loading, setLoading] = useState(false);
+  const [pin, setPin] = useState("");
+  const [pinLoading, setPinLoading] = useState(false);
 
   const save = async (e) => {
     e.preventDefault();
@@ -22,6 +24,21 @@ export default function Profile() {
       toast.error(formatApiError(e));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const savePin = async (e) => {
+    e.preventDefault();
+    if (!/^\d{4}$/.test(pin)) return toast.error("PIN must be exactly 4 digits");
+    setPinLoading(true);
+    try {
+      await api.post("/profile/set-pin", { pin });
+      toast.success("PIN updated");
+      setPin("");
+    } catch (e) {
+      toast.error(formatApiError(e));
+    } finally {
+      setPinLoading(false);
     }
   };
 
@@ -59,6 +76,26 @@ export default function Profile() {
             {loading ? "Saving…" : "Save changes"}
           </button>
         </form>
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-2xl p-6">
+        <h3 className="font-display text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2"><KeyRound className="w-4 h-4" /> Change payment PIN</h3>
+        <form onSubmit={savePin} className="flex flex-col sm:flex-row gap-3" data-testid="pin-form">
+          <input
+            type="password" inputMode="numeric" pattern="\d{4}" maxLength={4}
+            value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+            data-testid="pin-input"
+            placeholder="••••"
+            className="flex-1 bg-white border border-slate-300 rounded-xl px-4 py-3 font-mono text-2xl tracking-[0.5em] text-center focus:outline-none focus:ring-2 focus:ring-[#FF6200] focus:border-transparent"
+          />
+          <button
+            type="submit" disabled={pinLoading} data-testid="pin-save"
+            className="bg-slate-900 text-white hover:bg-slate-800 rounded-xl px-6 py-3 font-semibold transition-colors disabled:opacity-60"
+          >
+            {pinLoading ? "Saving…" : "Update PIN"}
+          </button>
+        </form>
+        <p className="text-xs text-slate-500 mt-2">Required for every PayID payment. Default for demo: 1234.</p>
       </div>
 
       <div className="bg-white border border-slate-200 rounded-2xl p-6">

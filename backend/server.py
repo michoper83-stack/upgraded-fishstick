@@ -132,6 +132,15 @@ class PayIDSendRequest(BaseModel):
     to_payid: str
     amount: float = Field(gt=0)
     description: str = ""
+    pin: Optional[str] = None
+
+
+class SetPinRequest(BaseModel):
+    pin: str = Field(min_length=4, max_length=4)
+
+
+class VerifyPinRequest(BaseModel):
+    pin: str
 
 
 class CardFreezeRequest(BaseModel):
@@ -419,13 +428,18 @@ async def payid_lookup(payload: PayIDLookupRequest, user: dict = Depends(get_cur
 
 @api_router.post("/payid/send")
 async def payid_send(payload: PayIDSendRequest, user: dict = Depends(get_current_user)):
-    """Send via PayID with a mandatory 24h hold. Balance is reserved (shown as pending)
-    but NOT deducted until the hold expires."""
+    """Send via PayID with a mandatory 24h hold. PIN required."""
+    # Verify PIN
+    full_user = await db.users.find_one({"id": user["id"]})
+    if not full_user or not full_user.get("pin_hash"):
+        raise HTTPException(status_code=400, detail="Set your PIN in Profile first")
+    if not payload.pin or not verify_password(payload.pin, full_user["pin_hash"]):
+        raise HTTPException(status_code=401, detail="Incorrect PIN")
+
     acc = await db.accounts.find_one({"id": payload.from_account_id, "user_id": user["id"]})
     if not acc:
         raise HTTPException(status_code=404, detail="Source account not found")
 
-    # Compute pending holds total on this account to prevent overdraw via duplicate holds
     pending_txs = await db.transactions.find({
         "user_id": user["id"], "account_id": acc["id"], "status": "pending_hold"
     }).to_list(200)
@@ -433,30 +447,76 @@ async def payid_send(payload: PayIDSendRequest, user: dict = Depends(get_current
     available = acc["balance"] - pending_total
 
     if acc["type"] != "credit" and available < payload.amount:
-        raise HTTPException(status_code=400, detail=f"Insufficient available funds (€{available:.2f} available after pending holds)")
+        raise HTTPException(status_code=400, detail=f"Insufficient available funds (A${available:.2f} available after pending holds)")
 
     pid = payload.to_payid.lower().strip()
-    recipient = await db.users.find_one({"email": pid}, {"_id": 0, "name": 1})
+    recipient = await db.users.find_one({"email": pid}, {"_id": 0, "id": 1, "name": 1})
     recipient_name = recipient["name"] if recipient else pid.split("@")[0].title()
 
     release_at = (now_utc() + timedelta(hours=24)).isoformat()
+    tx_id = str(uuid.uuid4())
     tx = {
-        "id": str(uuid.uuid4()),
-        "user_id": user["id"],
-        "account_id": acc["id"],
+        "id": tx_id, "user_id": user["id"], "account_id": acc["id"],
         "amount": -payload.amount,
         "description": f"PayID to {recipient_name}" + (f" - {payload.description}" if payload.description else ""),
-        "category": "PayID",
-        "type": "debit",
-        "timestamp": now_iso(),
-        "counterparty_payid": pid,
-        "counterparty_name": recipient_name,
-        "status": "pending_hold",
-        "release_at": release_at,
+        "category": "PayID", "type": "debit", "timestamp": now_iso(),
+        "counterparty_payid": pid, "counterparty_name": recipient_name,
+        "counterparty_user_id": recipient["id"] if recipient else None,
+        "status": "pending_hold", "release_at": release_at,
     }
     await db.transactions.insert_one(tx)
+
+    # Notify recipient if they're an internal user
+    if recipient:
+        await db.notifications.insert_one({
+            "id": str(uuid.uuid4()), "user_id": recipient["id"],
+            "type": "incoming_hold", "title": "Incoming PayID in 24h",
+            "body": f"{user['name']} sent you A${payload.amount:.2f}. Releases {datetime.fromisoformat(release_at).strftime('%d %b, %H:%M')}.",
+            "amount": payload.amount, "from_name": user["name"],
+            "related_tx_id": tx_id, "read": False, "created_at": now_iso(),
+        })
+
     tx.pop("_id", None)
     return {"transaction": tx, "available_balance": available - payload.amount, "release_at": release_at}
+
+
+# ---------------- PIN management ----------------
+@api_router.post("/profile/set-pin")
+async def set_pin(payload: SetPinRequest, user: dict = Depends(get_current_user)):
+    if not payload.pin.isdigit() or len(payload.pin) != 4:
+        raise HTTPException(status_code=400, detail="PIN must be exactly 4 digits")
+    await db.users.update_one({"id": user["id"]}, {"$set": {"pin_hash": hash_password(payload.pin)}})
+    return {"success": True}
+
+
+@api_router.post("/profile/verify-pin")
+async def verify_pin(payload: VerifyPinRequest, user: dict = Depends(get_current_user)):
+    full_user = await db.users.find_one({"id": user["id"]})
+    if not full_user or not full_user.get("pin_hash"):
+        raise HTTPException(status_code=400, detail="No PIN set")
+    if not verify_password(payload.pin, full_user["pin_hash"]):
+        raise HTTPException(status_code=401, detail="Incorrect PIN")
+    return {"success": True}
+
+
+# ---------------- Notifications ----------------
+@api_router.get("/notifications")
+async def list_notifications(user: dict = Depends(get_current_user)):
+    await release_expired_holds(user["id"])  # also fires release notifs for sender
+    items = await db.notifications.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    return items
+
+
+@api_router.post("/notifications/{nid}/read")
+async def read_notification(nid: str, user: dict = Depends(get_current_user)):
+    await db.notifications.update_one({"id": nid, "user_id": user["id"]}, {"$set": {"read": True}})
+    return {"success": True}
+
+
+@api_router.post("/notifications/read-all")
+async def read_all(user: dict = Depends(get_current_user)):
+    await db.notifications.update_many({"user_id": user["id"], "read": False}, {"$set": {"read": True}})
+    return {"success": True}
 
 
 @api_router.get("/payments/pending")
@@ -583,6 +643,7 @@ async def on_startup():
     await db.accounts.create_index("user_id")
     await db.transactions.create_index([("user_id", 1), ("timestamp", -1)])
     await db.cards.create_index("user_id")
+    await db.notifications.create_index([("user_id", 1), ("created_at", -1)])
 
     admin_email = os.environ.get("ADMIN_EMAIL", "demo@ing.com")
     admin_password = os.environ.get("ADMIN_PASSWORD", "ING2026!demo")
@@ -590,18 +651,21 @@ async def on_startup():
     if not existing:
         admin_id = str(uuid.uuid4())
         await db.users.insert_one({
-            "id": admin_id, "email": admin_email, "name": "Demo User",
+            "id": admin_id, "email": admin_email, "name": "Stacey Fry",
             "password_hash": hash_password(admin_password),
+            "pin_hash": hash_password("1234"),
             "role": "user", "created_at": now_iso(),
             "avatar_url": "https://images.unsplash.com/photo-1589386417686-0d34b5903d23",
         })
-        await seed_user_assets(admin_id, "Demo User")
+        await seed_user_assets(admin_id, "Stacey Fry")
         logger.info(f"Seeded demo user {admin_email}")
-    elif not verify_password(admin_password, existing["password_hash"]):
-        await db.users.update_one(
-            {"email": admin_email},
-            {"$set": {"password_hash": hash_password(admin_password)}}
-        )
+    else:
+        updates = {"name": "Stacey Fry"}
+        if not verify_password(admin_password, existing["password_hash"]):
+            updates["password_hash"] = hash_password(admin_password)
+        if not existing.get("pin_hash"):
+            updates["pin_hash"] = hash_password("1234")
+        await db.users.update_one({"email": admin_email}, {"$set": updates})
 
 
 @app.on_event("shutdown")

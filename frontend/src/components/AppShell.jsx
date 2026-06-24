@@ -1,10 +1,11 @@
-import React from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard, ArrowLeftRight, Send, CreditCard,
-  PieChart, User, LogOut, Bell, Search,
+  PieChart, User, LogOut, Bell, Search, Clock, CheckCircle2, ArrowDownLeft,
 } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
+import api from "../lib/api";
 
 const NAV = [
   { to: "/", label: "Overview", icon: LayoutDashboard, end: true, tid: "nav-overview" },
@@ -31,6 +32,37 @@ function IngLogo({ className = "" }) {
 export default function AppShell() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [notifs, setNotifs] = useState([]);
+  const [showNotifs, setShowNotifs] = useState(false);
+  const dropRef = useRef(null);
+
+  const loadNotifs = () => api.get("/notifications").then((r) => setNotifs(r.data)).catch(() => {});
+
+  useEffect(() => {
+    loadNotifs();
+    const t = setInterval(loadNotifs, 30000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    const onClick = (e) => { if (dropRef.current && !dropRef.current.contains(e.target)) setShowNotifs(false); };
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
+  }, []);
+
+  const unread = notifs.filter((n) => !n.read).length;
+
+  const markAllRead = async () => {
+    await api.post("/notifications/read-all");
+    loadNotifs();
+  };
+
+  const iconFor = (t) => {
+    if (t === "incoming_hold") return <Clock className="w-4 h-4 text-amber-600" />;
+    if (t === "hold_released") return <CheckCircle2 className="w-4 h-4 text-emerald-600" />;
+    if (t === "incoming_received") return <ArrowDownLeft className="w-4 h-4 text-emerald-600" />;
+    return <Bell className="w-4 h-4 text-slate-500" />;
+  };
 
   return (
     <div className="min-h-screen bg-[#F8F9FA] flex">
@@ -83,10 +115,43 @@ export default function AppShell() {
             <span className="text-sm">Search transactions, cards, contacts…</span>
           </div>
           <div className="flex items-center gap-3">
-            <button className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center hover:bg-slate-100 transition-colors relative" data-testid="notifications-btn">
-              <Bell className="w-4 h-4 text-slate-600" />
-              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#FF6200]" />
-            </button>
+            <div className="relative" ref={dropRef}>
+              <button
+                onClick={() => { setShowNotifs((s) => !s); if (unread) markAllRead(); }}
+                data-testid="notifications-btn"
+                className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center hover:bg-slate-100 transition-colors relative"
+              >
+                <Bell className="w-4 h-4 text-slate-600" />
+                {unread > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF6200] text-white text-[10px] font-bold flex items-center justify-center" data-testid="unread-badge">
+                    {unread > 9 ? "9+" : unread}
+                  </span>
+                )}
+              </button>
+              {showNotifs && (
+                <div className="absolute right-0 mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-3 z-50" data-testid="notifications-dropdown">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500 px-2 pb-2 flex justify-between items-center">
+                    <span>Notifications</span>
+                    <span className="text-slate-400 font-medium normal-case tracking-normal">{notifs.length}</span>
+                  </div>
+                  <div className="max-h-96 overflow-y-auto">
+                    {notifs.length === 0 && <div className="text-sm text-slate-400 text-center py-6">All caught up</div>}
+                    {notifs.map((n) => (
+                      <div key={n.id} className="flex gap-3 p-2.5 rounded-xl hover:bg-slate-50 transition" data-testid={`notif-${n.id}`}>
+                        <div className="w-8 h-8 rounded-full bg-slate-50 border border-slate-100 flex items-center justify-center shrink-0">
+                          {iconFor(n.type)}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-semibold text-slate-900">{n.title}</div>
+                          <div className="text-xs text-slate-500 leading-relaxed">{n.body}</div>
+                          <div className="text-[10px] text-slate-400 mt-1">{new Date(n.created_at).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
             <div className="flex items-center gap-3 pl-2">
               <div className="hidden sm:block text-right">
                 <div className="text-sm font-semibold text-slate-900 leading-tight" data-testid="header-user-name">{user?.name}</div>
