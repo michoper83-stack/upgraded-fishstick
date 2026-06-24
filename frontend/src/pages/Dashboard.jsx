@@ -83,23 +83,40 @@ export default function Dashboard() {
   const primary = accounts[0];
 
   return (
-    <div className="space-y-6 sm:space-y-8 animate-float-in">
-      {/* Header */}
-      <div className="flex items-end justify-between gap-4 flex-wrap">
-        <div>
-          <div className="text-sm text-slate-500 font-medium">
-            {new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}
-          </div>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight mt-1">
-            Good day, {user?.name?.split(" ")[0] || "there"}.
-          </h1>
+    <div className="space-y-6 sm:space-y-8 animate-float-in max-w-3xl mx-auto">
+      {/* Mobile-style hero */}
+      <div className="text-center sm:text-left">
+        <div className="text-xs font-bold uppercase tracking-[0.15em] text-slate-500">
+          {new Date().toLocaleDateString("en-AU", { weekday: "long" })}
         </div>
-        <div className="text-right">
-          <div className="text-xs font-bold uppercase tracking-[0.1em] text-slate-500">Total balance</div>
-          <div className="font-display text-3xl sm:text-4xl font-bold text-slate-900" data-testid="total-balance">
-            {formatEUR(total)}
-          </div>
+        <h1 className="font-display text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight mt-1">
+          Hi {user?.name?.split(" ")[0] || "there"},
+        </h1>
+        <p className="text-slate-500 text-sm mt-1">Welcome back to ING Direct.</p>
+      </div>
+
+      {/* Total balance hero card (ING-style) */}
+      <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-7 text-center sm:text-left shadow-sm">
+        <div className="text-xs font-bold uppercase tracking-[0.15em] text-slate-500">Total balance</div>
+        <div className="font-display text-4xl sm:text-5xl font-bold text-slate-900 tracking-tight mt-1" data-testid="total-balance">
+          {formatEUR(total)}
         </div>
+        <div className="text-xs text-slate-400 mt-1">across {accounts.length} account{accounts.length !== 1 ? "s" : ""}</div>
+      </div>
+
+      {/* Quick actions — pill-style like ING mobile */}
+      <div className="grid grid-cols-4 gap-3" data-testid="quick-actions">
+        {QUICK_ACTIONS.map(({ to, label, icon: Icon, tid }) => (
+          <Link
+            key={to} to={to} data-testid={tid}
+            className="flex flex-col items-center gap-2 bg-white border border-slate-200 rounded-2xl py-4 hover:border-[#FF6200] hover:-translate-y-0.5 transition-all"
+          >
+            <div className="w-11 h-11 rounded-full bg-[#FFF0E5] flex items-center justify-center text-[#FF6200]">
+              <Icon className="w-5 h-5" />
+            </div>
+            <span className="text-xs font-semibold text-slate-700">{label}</span>
+          </Link>
+        ))}
       </div>
 
       {/* Bento grid */}
@@ -107,21 +124,6 @@ export default function Dashboard() {
         {/* Primary card */}
         <div className="lg:col-span-2 space-y-5">
           {primary && <CardVisual account={primary} primary />}
-
-          {/* Quick actions */}
-          <div className="grid grid-cols-4 gap-3" data-testid="quick-actions">
-            {QUICK_ACTIONS.map(({ to, label, icon: Icon, tid }) => (
-              <Link
-                key={to} to={to} data-testid={tid}
-                className="flex flex-col items-center gap-2 bg-white border border-slate-200 rounded-2xl py-4 hover:border-[#FF6200] hover:-translate-y-0.5 transition-all"
-              >
-                <div className="w-10 h-10 rounded-xl bg-[#FFF0E5] flex items-center justify-center text-[#FF6200]">
-                  <Icon className="w-4 h-4" />
-                </div>
-                <span className="text-xs font-semibold text-slate-700">{label}</span>
-              </Link>
-            ))}
-          </div>
 
           {/* Monthly flow chart */}
           <div className="bg-white border border-slate-200 rounded-2xl p-6">

@@ -466,8 +466,25 @@ async def payid_send(payload: PayIDSendRequest, user: dict = Depends(get_current
     }
     await db.transactions.insert_one(tx)
 
-    # Notify recipient if they're an internal user
+    # Notify recipient AND create paired pending credit on their account
     if recipient:
+        rec_acc = await db.accounts.find_one(
+            {"user_id": recipient["id"], "type": "checking"}, {"_id": 0}
+        )
+        paired_id = str(uuid.uuid4())
+        if rec_acc:
+            await db.transactions.insert_one({
+                "id": paired_id, "user_id": recipient["id"], "account_id": rec_acc["id"],
+                "amount": payload.amount,
+                "description": f"PayID from {user['name']}" + (f" - {payload.description}" if payload.description else ""),
+                "category": "PayID", "type": "credit", "timestamp": now_iso(),
+                "counterparty_payid": user["email"], "counterparty_name": user["name"],
+                "counterparty_user_id": user["id"],
+                "status": "pending_credit", "release_at": release_at,
+                "paired_tx_id": tx_id,
+            })
+            await db.transactions.update_one({"id": tx_id}, {"$set": {"paired_tx_id": paired_id}})
+
         await db.notifications.insert_one({
             "id": str(uuid.uuid4()), "user_id": recipient["id"],
             "type": "incoming_hold", "title": "Incoming PayID in 24h",
@@ -539,6 +556,13 @@ async def cancel_pending(tx_id: str, user: dict = Depends(get_current_user)):
         {"id": tx_id},
         {"$set": {"status": "cancelled", "cancelled_at": now_iso()}}
     )
+    # Also cancel paired incoming credit on recipient side
+    paired = tx.get("paired_tx_id")
+    if paired:
+        await db.transactions.update_one(
+            {"id": paired},
+            {"$set": {"status": "cancelled", "cancelled_at": now_iso()}}
+        )
     return {"success": True, "id": tx_id}
 
 
