@@ -39,9 +39,14 @@ export default function AppShell() {
   const loadNotifs = () => api.get("/notifications").then((r) => {
     setNotifs((prev) => {
       const prevIds = new Set(prev.map((n) => n.id));
-      const newReleases = r.data.filter((n) => !prevIds.has(n.id) && (n.type === "hold_released" || n.type === "incoming_received"));
-      if (prev.length > 0 && newReleases.length > 0) {
-        triggerCoins(newReleases.length);
+      const fresh = r.data.filter((n) => !prevIds.has(n.id));
+      const newReleases = fresh.filter((n) => n.type === "hold_released" || n.type === "incoming_received");
+      if (prev.length > 0 && newReleases.length > 0) triggerCoins(newReleases.length);
+      // Fire browser/OS notifications for any new items
+      if (prev.length > 0 && fresh.length > 0 && typeof Notification !== "undefined" && Notification.permission === "granted") {
+        fresh.forEach((n) => {
+          try { new Notification(n.title, { body: n.body, icon: "/favicon.ico", tag: n.id }); } catch (_) {}
+        });
       }
       return r.data;
     });
@@ -63,6 +68,10 @@ export default function AppShell() {
 
   useEffect(() => {
     loadNotifs();
+    // Request OS notification permission once on app shell mount
+    if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      try { Notification.requestPermission().catch(() => {}); } catch (_) {}
+    }
     const t = setInterval(loadNotifs, 30000);
     return () => clearInterval(t);
   }, []);
